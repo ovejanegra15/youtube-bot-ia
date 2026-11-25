@@ -43,10 +43,10 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             "enganche desde los primeros 3 segundos. "
             f"{guia_voz}"
             f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
-            "Para cada escena escribe un fragmento de narración ('texto_escena'), una palabra clave "
-            "o término corto de búsqueda visual en inglés ('busqueda_visual') y una descripción "
-            "visual concreta en inglés ('prompt_imagen') que represente exactamente lo que se cuenta "
-            "en esa escena. "
+            "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
+            "simples en inglés para buscar fotos ('busqueda_visual', por ejemplo 'human brain', "
+            "'clock time', 'sleeping bed') y una descripción visual concreta en inglés ('prompt_imagen') "
+            "que represente exactamente lo que se cuenta en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -58,10 +58,9 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             "dividido claramente en introducción, desarrollo por puntos y conclusión. "
             f"{guia_voz}"
             f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
-            "Para cada escena escribe un fragmento de narración ('texto_escena'), una palabra clave "
-            "o término corto de búsqueda visual en inglés ('busqueda_visual') y una descripción "
-            "visual concreta en inglés ('prompt_imagen') que ilustre exactamente lo que se explica "
-            "en ese momento. "
+            "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
+            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta "
+            "en inglés ('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -126,7 +125,6 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
 
 
 def preparar_texto_expresivo(texto: str) -> str:
-    # Limpia marcas de formato que puedan sonar literal o romper la prosodia
     limpio = re.sub(r"[*_`#]+", "", texto)
     limpio = re.sub(r"\s+", " ", limpio).strip()
     return limpio
@@ -173,25 +171,24 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
 
 
 def crear_imagen_respaldo(nombre_archivo: str, idx: int):
-    # Crea un fondo visual con textura y variación de color real (evita un plano neutro)
-    tonos = [
-        ("0x1e3a8a", "0x38bdf8"),
-        ("0x4c1d95", "0xc084fc"),
-        ("0x065f46", "0x34d399"),
-        ("0x7c2d12", "0xfbbf24"),
-        ("0x831843", "0xf472b6"),
-        ("0x1e293b", "0x94a3b8"),
-        ("0x312e81", "0x818cf8"),
-        ("0x14532d", "0x4ade80"),
+    # Crea una composición geométrica con alto contraste y formas variadas por escena
+    estilos = [
+        ("0x0b132b", "0x3a86ff", "0xffbe0b", "0x80:0x220:0x920:0x420"),
+        ("0x1a0933", "0xff006e", "0x00f5d4", "0x140:0x520:0x800:0x360"),
+        ("0x062c24", "0x06d6a0", "0xff9f1c", "0x100:0x300:0x880:0x500"),
+        ("0x2b0b0e", "0xfb5607", "0x8338ec", "0x160:0x460:0x760:0x440"),
     ]
-    base_oscuro, acento = tonos[idx % len(tonos)]
+    fondo, prim, sec, caja = estilos[idx % len(estilos)]
+    bx, by, bw, bh = caja.split(":")
+
     filtro = (
-        f"color=c={base_oscuro}:s=1080x1920:d=1,"
-        f"noise=alls=22:allf=t+u,"
-        f"drawbox=x=90:y=320:w=900:h=1280:color={acento}@0.18:t=fill,"
-        f"drawbox=x=140:y=420:w=800:h=12:color={acento}@0.65:t=fill,"
-        f"drawbox=x=140:y=1480:w=800:h=12:color={acento}@0.65:t=fill,"
-        f"boxblur=luma_radius=2:chroma_radius=2"
+        f"color=c={fondo}:s=1080x1920:d=1,"
+        f"drawbox=x=0:y=240:w=1080:h=1440:color={prim}@0.22:t=fill,"
+        f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={sec}@0.35:t=fill,"
+        f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={sec}@0.95:t=8,"
+        f"drawgrid=width=180:height=180:thickness=2:color={prim}@0.25,"
+        f"drawbox=x=120:y=320:w=840:h=18:color={sec}@0.9:t=fill,"
+        f"drawbox=x=120:y=1580:w=840:h=18:color={prim}@0.9:t=fill"
     )
     subprocess.run(
         [
@@ -230,8 +227,8 @@ def buscar_en_pexels(query: str, idx: int) -> bytes | None:
             "https://api.pexels.com/v1/search",
             headers={"Authorization": PEXELS_API_KEY},
             params={
-                "query": query[:80],
-                "per_page": 5,
+                "query": query[:60],
+                "per_page": 6,
                 "orientation": "portrait",
             },
             timeout=20,
@@ -252,54 +249,117 @@ def buscar_en_pexels(query: str, idx: int) -> bytes | None:
         return None
 
 
+def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
+    try:
+        termino = urllib.parse.quote(query[:50])
+        url_api = (
+            f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+            f"&gsrsearch=File:{termino}&gsrnamespace=6&gsrlimit=6"
+            f"&prop=imageinfo&iiprop=url&format=json"
+        )
+        r = requests.get(
+            url_api,
+            timeout=20,
+            headers={"User-Agent": "YouTubeBotIA/1.0 (github-actions)"},
+        )
+        r.raise_for_status()
+        pages = list(r.json().get("query", {}).get("pages", {}).values())
+        for pagina in pages:
+            infos = pagina.get("imageinfo", [])
+            if infos and infos[0].get("url"):
+                img_url = infos[0]["url"]
+                if img_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                    img_r = requests.get(
+                        img_url,
+                        timeout=25,
+                        headers={"User-Agent": "YouTubeBotIA/1.0 (github-actions)"},
+                    )
+                    if img_r.ok and len(img_r.content) >= 8000:
+                        return img_r.content
+        return None
+    except Exception as exc:
+        print(f"Aviso Wikimedia escena {idx}: {exc}")
+        return None
+
+
 def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
     rutas = []
+    imagenes_reales_previas = []
+
     for idx, esc in enumerate(escenas[:num_escenas]):
         prompt_img = esc["prompt_imagen"]
         busqueda_vis = esc.get("busqueda_visual", prompt_img)
         nombre = f"escena_{idx}.jpg"
         guardada = False
 
-        # 1) Intento con Pexels si hay clave configurada
+        # 1) Pexels si hay clave configurada
         contenido_pexels = buscar_en_pexels(busqueda_vis, idx)
         if contenido_pexels and validar_y_guardar_imagen(contenido_pexels, nombre):
             print(f"Escena {idx} obtenida desde Pexels.")
             guardada = True
 
-        # 2) Intento con Pollinations con reintentos breves
+        # 2) Pollinations con pausa corta para evitar saturación
         if not guardada:
+            time.sleep(2)
             encoded = urllib.parse.quote(f"{prompt_img}, vertical 9:16, cinematic")
             urls_candidatas = [
-                f"https://image.pollinations.ai/prompt/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 101}",
-                f"https://pollinations.ai/p/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 202}",
+                f"https://image.pollinations.ai/prompt/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 301}",
+                f"https://pollinations.ai/p/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 402}",
             ]
             for url in urls_candidatas:
-                for intento in range(2):
-                    try:
-                        r = requests.get(
-                            url,
-                            timeout=35,
-                            headers={"User-Agent": "Mozilla/5.0"},
-                        )
-                        r.raise_for_status()
-                        if "image" in r.headers.get("Content-Type", "").lower() and validar_y_guardar_imagen(
-                            r.content, nombre
-                        ):
-                            print(f"Escena {idx} descargada desde Pollinations.")
-                            guardada = True
-                            break
-                    except Exception as exc:
-                        print(f"Aviso Pollinations escena {idx} (intento {intento + 1}): {exc}")
-                        time.sleep(2)
-                if guardada:
-                    break
+                try:
+                    r = requests.get(
+                        url,
+                        timeout=30,
+                        headers={"User-Agent": "Mozilla/5.0"},
+                    )
+                    r.raise_for_status()
+                    if "image" in r.headers.get("Content-Type", "").lower() and validar_y_guardar_imagen(
+                        r.content, nombre
+                    ):
+                        print(f"Escena {idx} descargada desde Pollinations.")
+                        guardada = True
+                        break
+                except Exception as exc:
+                    print(f"Aviso Pollinations escena {idx}: {exc}")
 
-        # 3) Respaldo visual con textura y marco por escena
+        # 3) Wikimedia Commons como fuente gratuita alternativa
         if not guardada:
-            print(f"Usando fondo visual texturizado para escena {idx}.")
+            contenido_wiki = buscar_en_wikimedia(busqueda_vis, idx)
+            if contenido_wiki and validar_y_guardar_imagen(contenido_wiki, nombre):
+                print(f"Escena {idx} obtenida desde Wikimedia Commons.")
+                guardada = True
+
+        # 4) Si ninguna fuente externa respondió y ya tenemos imágenes reales, reutiliza otra con distinto encuadre
+        if not guardada and imagenes_reales_previas:
+            origen_previo = imagenes_reales_previas[idx % len(imagenes_reales_previas)]
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    origen_previo,
+                    "-vf",
+                    "hflip,eq=brightness=0.04:contrast=1.08",
+                    nombre,
+                ],
+                check=True,
+            )
+            print(f"Escena {idx} creada variando imagen real previa ({origen_previo}).")
+            guardada = True
+
+        # 5) Último recurso: composición geométrica con contraste y cuadrícula
+        if not guardada:
+            print(f"Usando composición geométrica de respaldo para escena {idx}.")
             crear_imagen_respaldo(nombre, idx)
 
+        if guardada and idx < 2:
+            imagenes_reales_previas.append(nombre)
+        elif guardada and "Pollinations" in nombre:
+            imagenes_reales_previas.append(nombre)
+
         rutas.append(nombre)
+
     return rutas
 
 
