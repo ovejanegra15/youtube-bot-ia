@@ -13,7 +13,6 @@ import requests
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 YOUTUBE_TOKEN_JSON = os.environ["YOUTUBE_TOKEN_JSON"]
-PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 
 
 def elegir_modo() -> str:
@@ -44,9 +43,8 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés para buscar fotos ('busqueda_visual', por ejemplo 'human brain', "
-            "'clock time', 'sleeping bed') y una descripción visual concreta en inglés ('prompt_imagen') "
-            "que represente exactamente lo que se cuenta en esa escena. "
+            "simples en inglés ('busqueda_visual') y una descripción visual concreta en inglés "
+            "('prompt_imagen') que represente exactamente lo que se cuenta en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -59,8 +57,8 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta "
-            "en inglés ('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
+            "simples en inglés ('busqueda_visual') y una descripción visual concreta en inglés "
+            "('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -171,15 +169,14 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
 
 
 def crear_imagen_respaldo(nombre_archivo: str, idx: int):
-    # Crea una composición geométrica con alto contraste y formas variadas por escena
+    # Composición visual distinta en cada escena si falla la generación de imagen
     estilos = [
-        ("0x0b132b", "0x3a86ff", "0xffbe0b", "0x80:0x220:0x920:0x420"),
-        ("0x1a0933", "0xff006e", "0x00f5d4", "0x140:0x520:0x800:0x360"),
-        ("0x062c24", "0x06d6a0", "0xff9f1c", "0x100:0x300:0x880:0x500"),
-        ("0x2b0b0e", "0xfb5607", "0x8338ec", "0x160:0x460:0x760:0x440"),
+        ("0x0b132b", "0x3a86ff", "0xffbe0b", 110, 280, 860, 420),
+        ("0x1a0933", "0xff006e", "0x00f5d4", 150, 760, 780, 380),
+        ("0x062c24", "0x06d6a0", "0xff9f1c", 120, 420, 840, 520),
+        ("0x2b0b0e", "0xfb5607", "0x8338ec", 170, 920, 740, 400),
     ]
-    fondo, prim, sec, caja = estilos[idx % len(estilos)]
-    bx, by, bw, bh = caja.split(":")
+    fondo, prim, sec, bx, by, bw, bh = estilos[idx % len(estilos)]
 
     filtro = (
         f"color=c={fondo}:s=1080x1920:d=1,"
@@ -207,7 +204,7 @@ def crear_imagen_respaldo(nombre_archivo: str, idx: int):
 
 
 def validar_y_guardar_imagen(contenido: bytes, nombre_archivo: str) -> bool:
-    if not contenido or len(contenido) < 8000:
+    if not contenido or len(contenido) < 4000:
         return False
     with open(nombre_archivo, "wb") as f:
         f.write(contenido)
@@ -219,39 +216,46 @@ def validar_y_guardar_imagen(contenido: bytes, nombre_archivo: str) -> bool:
     return check.returncode == 0
 
 
-def buscar_en_pexels(query: str, idx: int) -> bytes | None:
-    if not PEXELS_API_KEY:
-        return None
-    try:
-        r = requests.get(
-            "https://api.pexels.com/v1/search",
-            headers={"Authorization": PEXELS_API_KEY},
-            params={
-                "query": query[:60],
-                "per_page": 6,
-                "orientation": "portrait",
-            },
-            timeout=20,
-        )
-        r.raise_for_status()
-        photos = r.json().get("photos", [])
-        if not photos:
-            return None
-        foto = photos[idx % len(photos)]
-        url_foto = foto.get("src", {}).get("large2x") or foto.get("src", {}).get("large")
-        if not url_foto:
-            return None
-        img_resp = requests.get(url_foto, timeout=30)
-        img_resp.raise_for_status()
-        return img_resp.content
-    except Exception as exc:
-        print(f"Aviso Pexels escena {idx}: {exc}")
-        return None
+def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, nombre_archivo: str) -> bool:
+    modelos_imagen = [
+        "gemini-2.5-flash-image",
+        "gemini-3.1-flash-image-preview",
+        "gemini-3-pro-image-preview",
+    ]
+    prompt_visual = (
+        f"Create a vertical 9:16 illustration without any text or letters: {prompt_img}, "
+        "cinematic lighting, high detail, clear focal subject."
+    )
+
+    for modelo_img in modelos_imagen:
+        try:
+            resp = client.models.generate_content(
+                model=modelo_img,
+                contents=prompt_visual,
+                config={"response_modalities": ["IMAGE"]},
+            )
+            candidatos = getattr(resp, "candidates", None) or []
+            for cand in candidatos:
+                contenido = getattr(cand, "content", None)
+                partes = getattr(contenido, "parts", None) or []
+                for parte in partes:
+                    inline_data = getattr(parte, "inline_data", None)
+                    if inline_data and getattr(inline_data, "data", None):
+                        datos = inline_data.data
+                        if isinstance(datos, str):
+                            import base64
+                            datos = base64.b64decode(datos)
+                        if validar_y_guardar_imagen(datos, nombre_archivo):
+                            print(f"Escena {idx} generada con {modelo_img}.")
+                            return True
+        except Exception as exc:
+            print(f"Aviso imagen Gemini ({modelo_img}) escena {idx}: {exc}")
+    return False
 
 
-def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
+def buscar_en_wikimedia(query: str) -> bytes | None:
     try:
-        termino = urllib.parse.quote(query[:50])
+        termino = urllib.parse.quote(query[:40])
         url_api = (
             f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
             f"&gsrsearch=File:{termino}&gsrnamespace=6&gsrlimit=6"
@@ -278,13 +282,13 @@ def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
                         return img_r.content
         return None
     except Exception as exc:
-        print(f"Aviso Wikimedia escena {idx}: {exc}")
+        print(f"Aviso Wikimedia: {exc}")
         return None
 
 
 def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
+    client = genai.Client(api_key=GEMINI_API_KEY)
     rutas = []
-    imagenes_reales_previas = []
 
     for idx, esc in enumerate(escenas[:num_escenas]):
         prompt_img = esc["prompt_imagen"]
@@ -292,73 +296,25 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
         nombre = f"escena_{idx}.jpg"
         guardada = False
 
-        # 1) Pexels si hay clave configurada
-        contenido_pexels = buscar_en_pexels(busqueda_vis, idx)
-        if contenido_pexels and validar_y_guardar_imagen(contenido_pexels, nombre):
-            print(f"Escena {idx} obtenida desde Pexels.")
+        # 1) Intentar generar la imagen de la escena con Gemini
+        if generar_imagen_con_gemini(client, prompt_img, idx, nombre):
             guardada = True
 
-        # 2) Pollinations con pausa corta para evitar saturación
+        # 2) Respaldo externo en Wikimedia Commons
         if not guardada:
-            time.sleep(2)
-            encoded = urllib.parse.quote(f"{prompt_img}, vertical 9:16, cinematic")
-            urls_candidatas = [
-                f"https://image.pollinations.ai/prompt/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 301}",
-                f"https://pollinations.ai/p/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 402}",
-            ]
-            for url in urls_candidatas:
-                try:
-                    r = requests.get(
-                        url,
-                        timeout=30,
-                        headers={"User-Agent": "Mozilla/5.0"},
-                    )
-                    r.raise_for_status()
-                    if "image" in r.headers.get("Content-Type", "").lower() and validar_y_guardar_imagen(
-                        r.content, nombre
-                    ):
-                        print(f"Escena {idx} descargada desde Pollinations.")
-                        guardada = True
-                        break
-                except Exception as exc:
-                    print(f"Aviso Pollinations escena {idx}: {exc}")
-
-        # 3) Wikimedia Commons como fuente gratuita alternativa
-        if not guardada:
-            contenido_wiki = buscar_en_wikimedia(busqueda_vis, idx)
+            contenido_wiki = buscar_en_wikimedia(busqueda_vis)
             if contenido_wiki and validar_y_guardar_imagen(contenido_wiki, nombre):
                 print(f"Escena {idx} obtenida desde Wikimedia Commons.")
                 guardada = True
 
-        # 4) Si ninguna fuente externa respondió y ya tenemos imágenes reales, reutiliza otra con distinto encuadre
-        if not guardada and imagenes_reales_previas:
-            origen_previo = imagenes_reales_previas[idx % len(imagenes_reales_previas)]
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-i",
-                    origen_previo,
-                    "-vf",
-                    "hflip,eq=brightness=0.04:contrast=1.08",
-                    nombre,
-                ],
-                check=True,
-            )
-            print(f"Escena {idx} creada variando imagen real previa ({origen_previo}).")
-            guardada = True
-
-        # 5) Último recurso: composición geométrica con contraste y cuadrícula
+        # 3) Respaldo visual distinto por escena en local
         if not guardada:
-            print(f"Usando composición geométrica de respaldo para escena {idx}.")
+            print(f"Usando escena visual de respaldo distinta para escena {idx}.")
             crear_imagen_respaldo(nombre, idx)
 
-        if guardada and idx < 2:
-            imagenes_reales_previas.append(nombre)
-        elif guardada and "Pollinations" in nombre:
-            imagenes_reales_previas.append(nombre)
-
         rutas.append(nombre)
+        if idx < num_escenas - 1:
+            time.sleep(2)
 
     return rutas
 
@@ -372,6 +328,12 @@ def montar_video(rutas_imagenes: list[str]):
     for idx, img_path in enumerate(rutas_imagenes):
         clip_path = f"clip_{idx}.mp4"
         frames_escena = max(int(duracion_escena * fps), 25)
+        # Alterna dirección de zoom/paneo entre escenas para dar más dinamismo
+        if idx % 2 == 0:
+            filtro_zoom = f"zoompan=z='min(zoom+0.0006,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_escena}:s=1080x1920:fps={fps}"
+        else:
+            filtro_zoom = f"zoompan=z='1.12-0.0004*on':x='iw*0.2*(1-on/{frames_escena})':y='ih*0.2*(on/{frames_escena})':d={frames_escena}:s=1080x1920:fps={fps}"
+
         cmd_clip = [
             "ffmpeg",
             "-y",
@@ -382,7 +344,7 @@ def montar_video(rutas_imagenes: list[str]):
             "-vf",
             (
                 f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                f"zoompan=z='min(zoom+0.0005,1.12)':d={frames_escena}:s=1080x1920:fps={fps},"
+                f"{filtro_zoom},"
                 f"trim=duration={duracion_escena:.2f},setpts=PTS-STARTPTS"
             ),
             "-c:v",
