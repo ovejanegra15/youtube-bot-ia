@@ -10,6 +10,7 @@ from google import genai
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
@@ -44,11 +45,14 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta en "
-            "inglés ('prompt_imagen') que represente exactamente lo que se cuenta en esa escena. "
+            "simples en inglés para buscar fotos ('busqueda_visual', por ejemplo 'honey jar', "
+            "'kitchen food', 'ancient egypt'), una etiqueta corta de 1 o 2 palabras en español "
+            "('etiqueta_escena', por ejemplo 'LA MIEL', 'EN TU COCINA', 'DATO CURIOSO') y una "
+            "descripción visual concreta en inglés ('prompt_imagen') que represente exactamente lo que "
+            "se cuenta en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
-            "'busqueda_visual' y 'prompt_imagen')."
+            "'busqueda_visual', 'etiqueta_escena' y 'prompt_imagen')."
         )
     else:
         prompt = (
@@ -58,11 +62,12 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta "
-            "en inglés ('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
+            "simples en inglés para buscar fotos ('busqueda_visual'), una etiqueta corta de 1 o 2 "
+            "palabras en español ('etiqueta_escena') y una descripción visual concreta en inglés "
+            "('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
-            "'busqueda_visual' y 'prompt_imagen')."
+            "'busqueda_visual', 'etiqueta_escena' y 'prompt_imagen')."
         )
 
     if instruccion_extra:
@@ -102,10 +107,11 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
 
     escenas_limpias = []
     narracion_completa = []
-    for esc in escenas[:num_escenas]:
+    for idx, esc in enumerate(escenas[:num_escenas]):
         texto_esc = str(esc.get("texto_escena", "")).strip()
         prompt_img = str(esc.get("prompt_imagen", "")).strip()
         busqueda_vis = str(esc.get("busqueda_visual", "")).strip() or prompt_img
+        etiqueta_esc = str(esc.get("etiqueta_escena", "")).strip() or f"ESCENA {idx + 1}"
         if not texto_esc or not prompt_img:
             raise ValueError("Una de las escenas no tiene 'texto_escena' o 'prompt_imagen'.")
         narracion_completa.append(texto_esc)
@@ -114,6 +120,7 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
                 "texto_escena": texto_esc,
                 "prompt_imagen": prompt_img,
                 "busqueda_visual": busqueda_vis,
+                "etiqueta_escena": etiqueta_esc,
             }
         )
 
@@ -169,53 +176,88 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
     return float(resultado.stdout.strip())
 
 
-def elegir_paleta_tematica(texto_escena: str, prompt_img: str, idx: int):
-    combinado = f"{texto_escena} {prompt_img}".lower()
-    if any(k in combinado for k in ["salud", "health", "cuerpo", "body", "corazón", "heart", "médico", "doctor"]):
-        return ("0x072923", "0x10b981", "0x6ee7b7")
-    if any(k in combinado for k in ["error", "peligro", "alerta", "grave", "warning", "danger", "cuidado", "risk"]):
-        return ("0x2a0a12", "0xef4444", "0xfca5a5")
-    if any(k in combinado for k in ["cerebro", "brain", "mente", "mind", "memoria", "memory", "pensar", "think"]):
-        return ("0x181038", "0x8b5cf6", "0xc4b5fd")
-    if any(k in combinado for k in ["sueño", "sleep", "dormir", "noche", "night", "descanso", "rest"]):
-        return ("0x09132b", "0x3b82f6", "0x93c5fd")
-    if any(k in combinado for k in ["tiempo", "time", "hábito", "habit", "rutina", "routine", "día", "day"]):
-        return ("0x291708", "0xf59e0b", "0xfcd34d")
-
-    paletas = [
-        ("0x0f172a", "0x38bdf8", "0xbae6fd"),
-        ("0x1e1b4b", "0xa855f7", "0xe9d5ff"),
-        ("0x06281e", "0x14b8a6", "0x99f6e4"),
-        ("0x27121a", "0xf43f5e", "0xfecdd3"),
+def cargar_fuente_pil(tamano: int):
+    candidatas = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ]
-    return paletas[idx % len(paletas)]
+    for ruta in candidatas:
+        if os.path.exists(ruta):
+            return ImageFont.truetype(ruta, tamano)
+    return ImageFont.load_default()
 
 
-def crear_fondo_tematico(nombre_archivo: str, texto_escena: str, prompt_img: str, idx: int):
-    # Fondo editorial limpio acorde al tema de la escena (sin cuadrícula ni cajas llamativas)
-    oscuro, principal, claro = elegir_paleta_tematica(texto_escena, prompt_img, idx)
+def crear_fondo_tematico(nombre_archivo: str, texto_escena: str, etiqueta_escena: str, idx: int):
+    paletas = [
+        ((15, 23, 42), (37, 99, 235), (245, 158, 11)),
+        ((30, 27, 75), (147, 51, 234), (56, 189, 248)),
+        ((6, 44, 36), (5, 150, 105), (251, 191, 36)),
+        ((43, 16, 24), (225, 29, 72), (52, 211, 153)),
+    ]
+    base_rgb, acento1_rgb, acento2_rgb = paletas[idx % len(paletas)]
+    lienzo = Image.new("RGB", (1080, 1920), base_rgb)
+    capa = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(capa)
 
-    filtro = (
-        f"color=c={oscuro}:s=1080x1920:d=1,"
-        f"drawbox=x=0:y=360:w=1080:h=1200:color={principal}@0.14:t=fill,"
-        f"drawbox=x=180:y=460:w=720:h=6:color={claro}@0.45:t=fill,"
-        f"drawbox=x=180:y=1450:w=720:h=6:color={principal}@0.45:t=fill,"
-        f"boxblur=luma_radius=6:chroma_radius=6"
+    # Bloques decorativos y bandas para dar profundidad
+    draw.rectangle([0, 260, 1080, 1660], fill=(*acento1_rgb, 55))
+    draw.ellipse([-140, 220, 520, 880], fill=(*acento2_rgb, 45))
+    draw.ellipse([580, 1020, 1240, 1680], fill=(*acento1_rgb, 75))
+
+    # Marco central destacado
+    draw.rounded_rectangle(
+        [100, 480, 980, 1180],
+        radius=36,
+        fill=(10, 15, 30, 155),
+        outline=(*acento2_rgb, 220),
+        width=5,
     )
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            filtro,
-            "-frames:v",
-            "1",
-            nombre_archivo,
-        ],
-        check=True,
-    )
+    draw.rectangle([180, 545, 900, 555], fill=(*acento2_rgb, 230))
+    draw.rectangle([180, 1105, 900, 1115], fill=(*acento1_rgb, 230))
+
+    etiqueta = re.sub(r"\s+", " ", etiqueta_escena).strip().upper()[:24]
+    fuente_etiqueta = cargar_fuente_pil(68)
+    fuente_sub = cargar_fuente_pil(38)
+
+    # Ajustar etiqueta al ancho del recuadro
+    bbox_etq = draw.textbbox((0, 0), etiqueta, font=fuente_etiqueta)
+    ancho_etq = bbox_etq[2] - bbox_etq[0]
+    alto_etq = bbox_etq[3] - bbox_etq[1]
+    x_etq = (1080 - ancho_etq) // 2
+    y_etq = 640 - alto_etq // 2
+
+    draw.text((x_etq + 4, y_etq + 4), etiqueta, font=fuente_etiqueta, fill=(0, 0, 0, 210))
+    draw.text((x_etq, y_etq), etiqueta, font=fuente_etiqueta, fill=(255, 255, 255, 255))
+
+    # Resumen corto de la escena dentro del recuadro
+    palabras = re.sub(r"\s+", " ", texto_escena).strip().split()
+    lineas_resumen = []
+    linea_actual = ""
+    for p in palabras[:12]:
+        prueba = f"{linea_actual} {p}".strip()
+        bbox_p = draw.textbbox((0, 0), prueba, font=fuente_sub)
+        if (bbox_p[2] - bbox_p[0]) <= 680:
+            linea_actual = prueba
+        else:
+            if linea_actual:
+                lineas_resumen.append(linea_actual)
+            linea_actual = p
+        if len(lineas_resumen) >= 2:
+            break
+    if linea_actual and len(lineas_resumen) < 2:
+        lineas_resumen.append(linea_actual)
+
+    y_res = 790
+    for lin in lineas_resumen:
+        bbox_l = draw.textbbox((0, 0), lin, font=fuente_sub)
+        x_l = (1080 - (bbox_l[2] - bbox_l[0])) // 2
+        draw.text((x_l + 2, y_res + 2), lin, font=fuente_sub, fill=(0, 0, 0, 200))
+        draw.text((x_l, y_res), lin, font=fuente_sub, fill=(226, 232, 240, 245))
+        y_res += 54
+
+    capa_suave = capa.filter(ImageFilter.GaussianBlur(radius=1.2))
+    resultado = Image.alpha_composite(lienzo.convert("RGBA"), capa_suave).convert("RGB")
+    resultado.save(nombre_archivo, format="JPEG", quality=92)
 
 
 def validar_y_guardar_imagen(contenido: bytes, nombre_archivo: str) -> bool:
@@ -232,14 +274,11 @@ def validar_y_guardar_imagen(contenido: bytes, nombre_archivo: str) -> bool:
 
 
 def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, nombre_archivo: str) -> bool:
-    modelos_imagen = [
-        "gemini-2.5-flash-image",
-        "gemini-3.1-flash-image-preview",
-        "gemini-3-pro-image-preview",
-    ]
+    # Solo se intentará si tu cuenta tiene cuota habilitada para modelos de imagen
+    modelos_imagen = ["gemini-2.5-flash-image"]
     prompt_visual = (
-        f"Create a vertical 9:16 editorial illustration without any text or letters: {prompt_img}, "
-        "soft atmospheric lighting, clean composition, high detail."
+        f"Generate a vertical 9:16 photo or illustration without any text or watermarks: {prompt_img}, "
+        "cinematic lighting, high detail."
     )
 
     for modelo_img in modelos_imagen:
@@ -262,18 +301,48 @@ def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, n
                         if validar_y_guardar_imagen(datos, nombre_archivo):
                             print(f"[OK] Escena {idx} generada con {modelo_img}.")
                             return True
-            print(f"[INFO] {modelo_img} no devolvió datos de imagen en escena {idx}.")
         except Exception as exc:
-            print(f"[WARN] Imagen Gemini ({modelo_img}) escena {idx}: {exc}")
+            print(f"[INFO] Gemini imagen no disponible en escena {idx} ({modelo_img}): {str(exc)[:140]}")
     return False
 
 
-def buscar_en_wikimedia(query: str) -> bytes | None:
+def buscar_en_openverse(query: str, idx: int) -> bytes | None:
+    try:
+        r = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params={
+                "q": query[:50],
+                "page_size": 10,
+                "aspect_ratio": "tall",
+            },
+            headers={"User-Agent": "YouTubeBotIA/1.0"},
+            timeout=20,
+        )
+        r.raise_for_status()
+        resultados = r.json().get("results", [])
+        for offset in range(len(resultados)):
+            item = resultados[(idx + offset) % len(resultados)]
+            img_url = item.get("url")
+            if img_url:
+                img_r = requests.get(
+                    img_url,
+                    timeout=25,
+                    headers={"User-Agent": "YouTubeBotIA/1.0"},
+                )
+                if img_r.ok and "image" in img_r.headers.get("Content-Type", "").lower():
+                    return img_r.content
+        return None
+    except Exception as exc:
+        print(f"[WARN] Openverse escena {idx}: {exc}")
+        return None
+
+
+def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
     try:
         termino = urllib.parse.quote(query[:40])
         url_api = (
             f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
-            f"&gsrsearch=File:{termino}&gsrnamespace=6&gsrlimit=6"
+            f"&gsrsearch=File:{termino}&gsrnamespace=6&gsrlimit=10"
             f"&prop=imageinfo&iiprop=url&format=json"
         )
         r = requests.get(
@@ -283,7 +352,8 @@ def buscar_en_wikimedia(query: str) -> bytes | None:
         )
         r.raise_for_status()
         pages = list(r.json().get("query", {}).get("pages", {}).values())
-        for pagina in pages:
+        for offset in range(len(pages)):
+            pagina = pages[(idx + offset) % len(pages)]
             infos = pagina.get("imageinfo", [])
             if infos and infos[0].get("url"):
                 img_url = infos[0]["url"]
@@ -297,7 +367,7 @@ def buscar_en_wikimedia(query: str) -> bytes | None:
                         return img_r.content
         return None
     except Exception as exc:
-        print(f"[WARN] Wikimedia: {exc}")
+        print(f"[WARN] Wikimedia escena {idx}: {exc}")
         return None
 
 
@@ -309,28 +379,35 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
         texto_esc = esc["texto_escena"]
         prompt_img = esc["prompt_imagen"]
         busqueda_vis = esc.get("busqueda_visual", prompt_img)
+        etiqueta_esc = esc.get("etiqueta_escena", f"ESCENA {idx + 1}")
         nombre = f"escena_{idx}.jpg"
         guardada = False
 
-        # 1) Intentar generar ilustración acorde a la escena con Gemini
-        if generar_imagen_con_gemini(client, prompt_img, idx, nombre):
+        # 1) Intentar foto libre en Openverse
+        contenido_ov = buscar_en_openverse(busqueda_vis, idx)
+        if contenido_ov and validar_y_guardar_imagen(contenido_ov, nombre):
+            print(f"[OK] Escena {idx} obtenida desde Openverse.")
             guardada = True
 
-        # 2) Respaldo externo en Wikimedia Commons
+        # 2) Intentar foto libre en Wikimedia Commons
         if not guardada:
-            contenido_wiki = buscar_en_wikimedia(busqueda_vis)
+            contenido_wiki = buscar_en_wikimedia(busqueda_vis, idx)
             if contenido_wiki and validar_y_guardar_imagen(contenido_wiki, nombre):
                 print(f"[OK] Escena {idx} obtenida desde Wikimedia Commons.")
                 guardada = True
 
-        # 3) Fondo temático limpio acorde al contenido de la escena
+        # 3) Intentar generar imagen con Gemini (si tienes cuota habilitada)
+        if not guardada and generar_imagen_con_gemini(client, prompt_img, idx, nombre):
+            guardada = True
+
+        # 4) Respaldo visual con diseño y texto de la escena (Pillow)
         if not guardada:
-            print(f"[FALLBACK] Generando fondo temático para escena {idx}: {texto_esc[:50]}...")
-            crear_fondo_tematico(nombre, texto_esc, prompt_img, idx)
+            print(f"[FALLBACK] Generando tarjeta temática para escena {idx} ({etiqueta_esc}).")
+            crear_fondo_tematico(nombre, texto_esc, etiqueta_esc, idx)
 
         rutas.append(nombre)
         if idx < num_escenas - 1:
-            time.sleep(2)
+            time.sleep(1)
 
     return rutas
 
