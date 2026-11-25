@@ -50,11 +50,34 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if instruccion_extra:
         prompt += f" {instruccion_extra}"
 
-    resp = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-        config={"response_mime_type": "application/json"},
-    )
+    modelos_candidatos = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.0-flash"]
+    resp = None
+    ultimo_error = None
+
+    for modelo_actual in modelos_candidatos:
+        for intento in range(3):
+            try:
+                resp = client.models.generate_content(
+                    model=modelo_actual,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"},
+                )
+                print(f"Guion generado con el modelo: {modelo_actual}")
+                break
+            except Exception as exc:
+                ultimo_error = exc
+                mensaje = str(exc)
+                # Si el modelo no existe (404), pasamos al siguiente modelo candidato
+                if "404" in mensaje or "NOT_FOUND" in mensaje:
+                    break
+                if intento < 2:
+                    time.sleep(5 * (intento + 1))
+        if resp is not None:
+            break
+
+    if resp is None:
+        raise RuntimeError(f"No se pudo generar el guion con Gemini: {ultimo_error}")
+
     data = json.loads(resp.text)
     prompts = data.get("prompts_imagen", [])
     if not isinstance(prompts, list) or len(prompts) < num_escenas:
