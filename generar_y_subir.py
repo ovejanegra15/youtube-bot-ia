@@ -501,7 +501,7 @@ def montar_video(rutas_imagenes: list[str]):
         for clip in clips_intermedios:
             f.write(f"file '{clip}'\n")
 
-    estilo_sub = "FontSize=18,Outline=2,Shadow=1,MarginV=80"
+    estilo_sub = "FontSize=15,Outline=2,Shadow=1,MarginV=110"
     cmd_final = [
         "ffmpeg",
         "-y",
@@ -546,7 +546,7 @@ def subir_a_youtube(titulo: str, descripcion: str, modo: str):
             "categoryId": "22",
         },
         "status": {
-            "privacyStatus": "private",
+            "privacyStatus": "public",
             "selfDeclaredMadeForKids": False,
         },
     }
