@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import base64
 import json
 import os
 import re
@@ -43,8 +44,8 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés ('busqueda_visual') y una descripción visual concreta en inglés "
-            "('prompt_imagen') que represente exactamente lo que se cuenta en esa escena. "
+            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta en "
+            "inglés ('prompt_imagen') que represente exactamente lo que se cuenta en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -57,8 +58,8 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             f"{guia_voz}"
             f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 1 o 2 palabras clave "
-            "simples en inglés ('busqueda_visual') y una descripción visual concreta en inglés "
-            "('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
+            "simples en inglés para buscar fotos ('busqueda_visual') y una descripción visual concreta "
+            "en inglés ('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena', "
             "'busqueda_visual' y 'prompt_imagen')."
@@ -168,24 +169,38 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
     return float(resultado.stdout.strip())
 
 
-def crear_imagen_respaldo(nombre_archivo: str, idx: int):
-    # Composición visual distinta en cada escena si falla la generación de imagen
-    estilos = [
-        ("0x0b132b", "0x3a86ff", "0xffbe0b", 110, 280, 860, 420),
-        ("0x1a0933", "0xff006e", "0x00f5d4", 150, 760, 780, 380),
-        ("0x062c24", "0x06d6a0", "0xff9f1c", 120, 420, 840, 520),
-        ("0x2b0b0e", "0xfb5607", "0x8338ec", 170, 920, 740, 400),
+def elegir_paleta_tematica(texto_escena: str, prompt_img: str, idx: int):
+    combinado = f"{texto_escena} {prompt_img}".lower()
+    if any(k in combinado for k in ["salud", "health", "cuerpo", "body", "corazón", "heart", "médico", "doctor"]):
+        return ("0x072923", "0x10b981", "0x6ee7b7")
+    if any(k in combinado for k in ["error", "peligro", "alerta", "grave", "warning", "danger", "cuidado", "risk"]):
+        return ("0x2a0a12", "0xef4444", "0xfca5a5")
+    if any(k in combinado for k in ["cerebro", "brain", "mente", "mind", "memoria", "memory", "pensar", "think"]):
+        return ("0x181038", "0x8b5cf6", "0xc4b5fd")
+    if any(k in combinado for k in ["sueño", "sleep", "dormir", "noche", "night", "descanso", "rest"]):
+        return ("0x09132b", "0x3b82f6", "0x93c5fd")
+    if any(k in combinado for k in ["tiempo", "time", "hábito", "habit", "rutina", "routine", "día", "day"]):
+        return ("0x291708", "0xf59e0b", "0xfcd34d")
+
+    paletas = [
+        ("0x0f172a", "0x38bdf8", "0xbae6fd"),
+        ("0x1e1b4b", "0xa855f7", "0xe9d5ff"),
+        ("0x06281e", "0x14b8a6", "0x99f6e4"),
+        ("0x27121a", "0xf43f5e", "0xfecdd3"),
     ]
-    fondo, prim, sec, bx, by, bw, bh = estilos[idx % len(estilos)]
+    return paletas[idx % len(paletas)]
+
+
+def crear_fondo_tematico(nombre_archivo: str, texto_escena: str, prompt_img: str, idx: int):
+    # Fondo editorial limpio acorde al tema de la escena (sin cuadrícula ni cajas llamativas)
+    oscuro, principal, claro = elegir_paleta_tematica(texto_escena, prompt_img, idx)
 
     filtro = (
-        f"color=c={fondo}:s=1080x1920:d=1,"
-        f"drawbox=x=0:y=240:w=1080:h=1440:color={prim}@0.22:t=fill,"
-        f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={sec}@0.35:t=fill,"
-        f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={sec}@0.95:t=8,"
-        f"drawgrid=width=180:height=180:thickness=2:color={prim}@0.25,"
-        f"drawbox=x=120:y=320:w=840:h=18:color={sec}@0.9:t=fill,"
-        f"drawbox=x=120:y=1580:w=840:h=18:color={prim}@0.9:t=fill"
+        f"color=c={oscuro}:s=1080x1920:d=1,"
+        f"drawbox=x=0:y=360:w=1080:h=1200:color={principal}@0.14:t=fill,"
+        f"drawbox=x=180:y=460:w=720:h=6:color={claro}@0.45:t=fill,"
+        f"drawbox=x=180:y=1450:w=720:h=6:color={principal}@0.45:t=fill,"
+        f"boxblur=luma_radius=6:chroma_radius=6"
     )
     subprocess.run(
         [
@@ -223,8 +238,8 @@ def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, n
         "gemini-3-pro-image-preview",
     ]
     prompt_visual = (
-        f"Create a vertical 9:16 illustration without any text or letters: {prompt_img}, "
-        "cinematic lighting, high detail, clear focal subject."
+        f"Create a vertical 9:16 editorial illustration without any text or letters: {prompt_img}, "
+        "soft atmospheric lighting, clean composition, high detail."
     )
 
     for modelo_img in modelos_imagen:
@@ -243,13 +258,13 @@ def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, n
                     if inline_data and getattr(inline_data, "data", None):
                         datos = inline_data.data
                         if isinstance(datos, str):
-                            import base64
                             datos = base64.b64decode(datos)
                         if validar_y_guardar_imagen(datos, nombre_archivo):
-                            print(f"Escena {idx} generada con {modelo_img}.")
+                            print(f"[OK] Escena {idx} generada con {modelo_img}.")
                             return True
+            print(f"[INFO] {modelo_img} no devolvió datos de imagen en escena {idx}.")
         except Exception as exc:
-            print(f"Aviso imagen Gemini ({modelo_img}) escena {idx}: {exc}")
+            print(f"[WARN] Imagen Gemini ({modelo_img}) escena {idx}: {exc}")
     return False
 
 
@@ -282,7 +297,7 @@ def buscar_en_wikimedia(query: str) -> bytes | None:
                         return img_r.content
         return None
     except Exception as exc:
-        print(f"Aviso Wikimedia: {exc}")
+        print(f"[WARN] Wikimedia: {exc}")
         return None
 
 
@@ -291,12 +306,13 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
     rutas = []
 
     for idx, esc in enumerate(escenas[:num_escenas]):
+        texto_esc = esc["texto_escena"]
         prompt_img = esc["prompt_imagen"]
         busqueda_vis = esc.get("busqueda_visual", prompt_img)
         nombre = f"escena_{idx}.jpg"
         guardada = False
 
-        # 1) Intentar generar la imagen de la escena con Gemini
+        # 1) Intentar generar ilustración acorde a la escena con Gemini
         if generar_imagen_con_gemini(client, prompt_img, idx, nombre):
             guardada = True
 
@@ -304,13 +320,13 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
         if not guardada:
             contenido_wiki = buscar_en_wikimedia(busqueda_vis)
             if contenido_wiki and validar_y_guardar_imagen(contenido_wiki, nombre):
-                print(f"Escena {idx} obtenida desde Wikimedia Commons.")
+                print(f"[OK] Escena {idx} obtenida desde Wikimedia Commons.")
                 guardada = True
 
-        # 3) Respaldo visual distinto por escena en local
+        # 3) Fondo temático limpio acorde al contenido de la escena
         if not guardada:
-            print(f"Usando escena visual de respaldo distinta para escena {idx}.")
-            crear_imagen_respaldo(nombre, idx)
+            print(f"[FALLBACK] Generando fondo temático para escena {idx}: {texto_esc[:50]}...")
+            crear_fondo_tematico(nombre, texto_esc, prompt_img, idx)
 
         rutas.append(nombre)
         if idx < num_escenas - 1:
@@ -328,11 +344,10 @@ def montar_video(rutas_imagenes: list[str]):
     for idx, img_path in enumerate(rutas_imagenes):
         clip_path = f"clip_{idx}.mp4"
         frames_escena = max(int(duracion_escena * fps), 25)
-        # Alterna dirección de zoom/paneo entre escenas para dar más dinamismo
         if idx % 2 == 0:
             filtro_zoom = f"zoompan=z='min(zoom+0.0006,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_escena}:s=1080x1920:fps={fps}"
         else:
-            filtro_zoom = f"zoompan=z='1.12-0.0004*on':x='iw*0.2*(1-on/{frames_escena})':y='ih*0.2*(on/{frames_escena})':d={frames_escena}:s=1080x1920:fps={fps}"
+            filtro_zoom = f"zoompan=z='1.12-0.0004*on':x='iw*0.15*(1-on/{frames_escena})':y='ih*0.15*(on/{frames_escena})':d={frames_escena}:s=1080x1920:fps={fps}"
 
         cmd_clip = [
             "ffmpeg",
