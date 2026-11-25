@@ -25,26 +25,31 @@ def elegir_modo() -> str:
 
 def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     client = genai.Client(api_key=GEMINI_API_KEY)
-    num_escenas = 3 if modo == "short" else 5
+    num_escenas = 4 if modo == "short" else 8
 
     if modo == "short":
         prompt = (
             "Crea un guion dinámico en español para un YouTube Short de aproximadamente 1 minuto "
-            "(entre 130 y 155 palabras en 'narracion' para leer a ritmo ágil) sobre un dato curioso o "
-            "consejo rápido que enganche desde los primeros 3 segundos. "
-            f"Incluye una lista de exactamente {num_escenas} descripciones visuales ('prompts_imagen') en inglés. "
+            "(entre 130 y 155 palabras en total) sobre un dato curioso o consejo rápido que "
+            "enganche desde los primeros 3 segundos. "
+            f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
+            "Para cada escena escribe un fragmento de narración ('texto_escena') y una descripción "
+            "visual concreta en inglés ('prompt_imagen') que represente exactamente lo que se cuenta "
+            "en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
-            "'titulo', 'descripcion', 'narracion', 'prompts_imagen'."
+            "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena' y 'prompt_imagen')."
         )
     else:
         prompt = (
             "Crea un guion detallado en español para un vídeo de YouTube de aproximadamente 5 minutos "
-            "(entre 720 y 820 palabras en 'narracion' para leer con calma y claridad a ritmo natural) "
-            "sobre un tema interesante, educativo o práctico, dividido claramente en introducción, "
-            "desarrollo por puntos y conclusión. "
-            f"Incluye una lista de exactamente {num_escenas} descripciones visuales ('prompts_imagen') en inglés. "
+            "(entre 720 y 820 palabras en total) sobre un tema interesante, educativo o práctico, "
+            "dividido en introducción, desarrollo por puntos y conclusión. "
+            f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
+            "Para cada escena escribe un fragmento de narración ('texto_escena') y una descripción "
+            "visual concreta en inglés ('prompt_imagen') que ilustre exactamente lo que se explica "
+            "en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
-            "'titulo', 'descripcion', 'narracion', 'prompts_imagen'."
+            "'titulo', 'descripcion', 'escenas' (lista de objetos con 'texto_escena' y 'prompt_imagen')."
         )
 
     if instruccion_extra:
@@ -67,7 +72,6 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             except Exception as exc:
                 ultimo_error = exc
                 mensaje = str(exc)
-                # Si el modelo no existe (404), pasamos al siguiente modelo candidato
                 if "404" in mensaje or "NOT_FOUND" in mensaje:
                     break
                 if intento < 2:
@@ -79,11 +83,23 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
         raise RuntimeError(f"No se pudo generar el guion con Gemini: {ultimo_error}")
 
     data = json.loads(resp.text)
-    prompts = data.get("prompts_imagen", [])
-    if not isinstance(prompts, list) or len(prompts) < num_escenas:
-        raise ValueError("Gemini no devolvió suficientes elementos en 'prompts_imagen'.")
-    if not isinstance(data.get("narracion"), str) or not data["narracion"].strip():
-        raise ValueError("Gemini no devolvió una 'narracion' válida.")
+    escenas = data.get("escenas", [])
+    if not isinstance(escenas, list) or len(escenas) < num_escenas:
+        raise ValueError("Gemini no devolvió suficientes escenas en 'escenas'.")
+
+    escenas_limpias = []
+    narracion_completa = []
+    for esc in escenas[:num_escenas]:
+        texto_esc = str(esc.get("texto_escena", "")).strip()
+        prompt_img = str(esc.get("prompt_imagen", "")).strip()
+        if not texto_esc or not prompt_img:
+            raise ValueError("Una de las escenas no tiene 'texto_escena' o 'prompt_imagen'.")
+        narracion_completa.append(texto_esc)
+        escenas_limpias.append({"texto_escena": texto_esc, "prompt_imagen": prompt_img})
+
+    data["narracion"] = " ".join(narracion_completa)
+    data["prompts_imagen"] = [e["prompt_imagen"] for e in escenas_limpias]
+    data["escenas"] = escenas_limpias
     return data, num_escenas
 
 
@@ -124,8 +140,24 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
 
 
 def crear_imagen_respaldo(nombre_archivo: str, idx: int):
-    colores = ["0x1a1a2e", "0x16213e", "0x0f3460", "0x2b2d42", "0x1d3557"]
-    color = colores[idx % len(colores)]
+    # Genera fondos visuales distintos por escena para evitar un único fondo estático
+    paletas = [
+        ("0x0f172a", "0x1d4ed8"),
+        ("0x1e1b4b", "0x7c3aed"),
+        ("0x042f2e", "0x0d9488"),
+        ("0x27170e", "0xd97706"),
+        ("0x2a0c18", "0xe11d48"),
+        ("0x111827", "0x059669"),
+        ("0x172554", "0x0284c7"),
+        ("0x1f1635", "0xc026d3"),
+    ]
+    c1, c2 = paletas[idx % len(paletas)]
+    filtro_fondo = (
+        f"gradients=s=1080x1920:c0={c1}:c1={c2}:x0=0:y0=0:x1=1080:y1=1920:duration=1,"
+        f"geq=r='r(X,Y)*(0.88+0.12*sin(X/90+Y/120+{idx}))'"
+        f":g='g(X,Y)*(0.88+0.12*cos(X/110-Y/95+{idx}))'"
+        f":b='b(X,Y)*(0.88+0.12*sin((X+Y)/130+{idx}))'"
+    )
     subprocess.run(
         [
             "ffmpeg",
@@ -133,7 +165,7 @@ def crear_imagen_respaldo(nombre_archivo: str, idx: int):
             "-f",
             "lavfi",
             "-i",
-            f"color=c={color}:s=1080x1920:d=1",
+            filtro_fondo,
             "-frames:v",
             "1",
             nombre_archivo,
@@ -142,32 +174,56 @@ def crear_imagen_respaldo(nombre_archivo: str, idx: int):
     )
 
 
+def descargar_imagen_valida(url: str, nombre_archivo: str) -> bool:
+    try:
+        r = requests.get(
+            url,
+            timeout=45,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        r.raise_for_status()
+        content_type = r.headers.get("Content-Type", "").lower()
+        if "image" not in content_type or len(r.content) < 5000:
+            return False
+        with open(nombre_archivo, "wb") as f:
+            f.write(r.content)
+        # Verifica que FFmpeg reconoce el archivo como imagen válida
+        check = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", nombre_archivo, "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+        )
+        return check.returncode == 0
+    except Exception as exc:
+        print(f"Aviso descargando {nombre_archivo}: {exc}")
+        return False
+
+
 def generar_imagenes(prompts_imagen: list[str], num_escenas: int) -> list[str]:
     rutas = []
     for idx, prompt_img in enumerate(prompts_imagen[:num_escenas]):
         encoded = urllib.parse.quote(
-            f"{prompt_img}, vertical 9:16, high detail, cinematic"
+            f"{prompt_img}, vertical 9:16, high detail, cinematic lighting"
         )
-        url = (
-            f"https://image.pollinations.ai/prompt/{encoded}"
-            f"?width=1080&height=1920&nologo=true&seed={idx + 1}"
-        )
+        urls_candidatas = [
+            f"https://image.pollinations.ai/prompt/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 10}",
+            f"https://pollinations.ai/p/{encoded}?width=1080&height=1920&nologo=true&seed={idx + 20}",
+        ]
         nombre = f"escena_{idx}.jpg"
         descargada = False
-        for intento in range(2):
-            try:
-                r = requests.get(url, timeout=45)
-                r.raise_for_status()
-                with open(nombre, "wb") as f:
-                    f.write(r.content)
-                descargada = True
-                break
-            except Exception as exc:
-                print(f"Aviso escena {idx} (intento {intento + 1}): {exc}")
+
+        for url in urls_candidatas:
+            for intento in range(2):
+                if descargar_imagen_valida(url, nombre):
+                    print(f"Escena {idx} descargada correctamente.")
+                    descargada = True
+                    break
                 time.sleep(2)
+            if descargada:
+                break
 
         if not descargada:
-            print(f"Usando fondo de respaldo para escena {idx}.")
+            print(f"Usando fondo visual variado para escena {idx}.")
             crear_imagen_respaldo(nombre, idx)
 
         rutas.append(nombre)
