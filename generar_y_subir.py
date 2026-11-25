@@ -123,6 +123,25 @@ def obtener_duracion_audio(archivo_audio: str = "voz.mp3") -> float:
     return float(resultado.stdout.strip())
 
 
+def crear_imagen_respaldo(nombre_archivo: str, idx: int):
+    colores = ["0x1a1a2e", "0x16213e", "0x0f3460", "0x2b2d42", "0x1d3557"]
+    color = colores[idx % len(colores)]
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={color}:s=1080x1920:d=1",
+            "-frames:v",
+            "1",
+            nombre_archivo,
+        ],
+        check=True,
+    )
+
+
 def generar_imagenes(prompts_imagen: list[str], num_escenas: int) -> list[str]:
     rutas = []
     for idx, prompt_img in enumerate(prompts_imagen[:num_escenas]):
@@ -134,17 +153,23 @@ def generar_imagenes(prompts_imagen: list[str], num_escenas: int) -> list[str]:
             f"?width=1080&height=1920&nologo=true&seed={idx + 1}"
         )
         nombre = f"escena_{idx}.jpg"
-        for intento in range(3):
+        descargada = False
+        for intento in range(2):
             try:
-                r = requests.get(url, timeout=90)
+                r = requests.get(url, timeout=45)
                 r.raise_for_status()
                 with open(nombre, "wb") as f:
                     f.write(r.content)
+                descargada = True
                 break
-            except Exception:
-                if intento == 2:
-                    raise
-                time.sleep(3)
+            except Exception as exc:
+                print(f"Aviso escena {idx} (intento {intento + 1}): {exc}")
+                time.sleep(2)
+
+        if not descargada:
+            print(f"Usando fondo de respaldo para escena {idx}.")
+            crear_imagen_respaldo(nombre, idx)
+
         rutas.append(nombre)
     return rutas
 
