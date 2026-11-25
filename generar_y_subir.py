@@ -210,7 +210,6 @@ def crear_fondo_tematico(nombre_archivo: str, etiqueta_escena: str, idx: int):
     draw.ellipse([-160, 180, 560, 900], fill=(*acento2_rgb, 50))
     draw.ellipse([540, 1000, 1260, 1720], fill=(*acento1_rgb, 80))
 
-    # Insignia limpia en el tercio superior (no choca con los subtítulos inferiores)
     draw.rounded_rectangle(
         [140, 420, 940, 620],
         radius=32,
@@ -456,3 +455,126 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
             crear_fondo_tematico(nombre, etiqueta_esc, idx)
 
         rutas.append(nombre)
+        if idx < num_escenas - 1:
+            time.sleep(1)
+
+    return rutas
+
+
+def montar_video(rutas_imagenes: list[str]):
+    duracion_total = obtener_duracion_audio("voz.mp3")
+    duracion_escena = duracion_total / len(rutas_imagenes)
+    fps = 25
+
+    clips_intermedios = []
+    for idx, img_path in enumerate(rutas_imagenes):
+        clip_path = f"clip_{idx}.mp4"
+        frames_escena = max(int(duracion_escena * fps), 25)
+        if idx % 2 == 0:
+            filtro_zoom = f"zoompan=z='min(zoom+0.0006,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_escena}:s=1080x1920:fps={fps}"
+        else:
+            filtro_zoom = f"zoompan=z='1.12-0.0004*on':x='iw*0.15*(1-on/{frames_escena})':y='ih*0.15*(on/{frames_escena})':d={frames_escena}:s=1080x1920:fps={fps}"
+
+        cmd_clip = [
+            "ffmpeg",
+            "-y",
+            "-loop",
+            "1",
+            "-i",
+            img_path,
+            "-vf",
+            (
+                f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+                f"{filtro_zoom},"
+                f"trim=duration={duracion_escena:.2f},setpts=PTS-STARTPTS"
+            ),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            clip_path,
+        ]
+        subprocess.run(cmd_clip, check=True)
+        clips_intermedios.append(clip_path)
+
+    with open("lista_clips.txt", "w", encoding="utf-8") as f:
+        for clip in clips_intermedios:
+            f.write(f"file '{clip}'\n")
+
+    estilo_sub = "FontSize=18,Outline=2,Shadow=1,MarginV=80"
+    cmd_final = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        "lista_clips.txt",
+        "-i",
+        "voz.mp3",
+        "-vf",
+        f"subtitles=subtitulos.srt:force_style='{estilo_sub}'",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-pix_fmt",
+        "yuv420p",
+        "-shortest",
+        "video_final.mp4",
+    ]
+    subprocess.run(cmd_final, check=True)
+    print(f"Vídeo montado. Duración: {duracion_total / 60:.2f} minutos.")
+
+
+def subir_a_youtube(titulo: str, descripcion: str, modo: str):
+    titulo_final = titulo.strip()
+    if modo == "short" and "#shorts" not in titulo_final.lower():
+        titulo_final = f"{titulo_final[:86]} #Shorts".strip()
+
+    token_info = json.loads(YOUTUBE_TOKEN_JSON)
+    creds = Credentials.from_authorized_user_info(token_info)
+    youtube = build("youtube", "v3", credentials=creds)
+
+    body = {
+        "snippet": {
+            "title": titulo_final[:95],
+            "description": descripcion[:4900],
+            "categoryId": "22",
+        },
+        "status": {
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+    media = MediaFileUpload(
+        "video_final.mp4", chunksize=-1, resumable=True, mimetype="video/mp4"
+    )
+    request = youtube.videos().insert(
+        part="snippet,status", body=body, media_body=media
+    )
+    response = request.execute()
+    print(f"[{modo.upper()}] Vídeo subido con ID:", response.get("id"))
+
+
+if __name__ == "__main__":
+    modo = elegir_modo()
+    print(f"Modo seleccionado: {modo}")
+
+    data, num_escenas = generar_guion_y_prompts(modo)
+    generar_audio_y_subtitulos(data["narracion"], modo)
+
+    if modo == "largo" and obtener_duracion_audio("voz.mp3") < 270:
+        data, num_escenas = generar_guion_y_prompts(
+            modo,
+            "Amplía bastante más el desarrollo y los ejemplos para que la narración supere las 750 palabras.",
+        )
+        generar_audio_y_subtitulos(data["narracion"], modo)
+
+    imagenes = generar_imagenes(data["escenas"], num_escenas)
+    montar_video(imagenes)
+    subir_a_youtube(data["titulo"], data["descripcion"], modo)
