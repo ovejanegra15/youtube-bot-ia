@@ -28,5 +28,4 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          MODO_VIDEO: "short"
         run: python generar_y_subir.py
