@@ -2,8 +2,8 @@ name: Diario YouTube IA
 
 on:
   schedule:
-    # Se ejecuta cada 2 horas en punto (UTC) -> 12 ejecuciones al día en España
-    - cron: "0 */2 * * *"
+    # Se ejecuta cada 4 horas en punto (UTC) -> 6 ejecuciones al día en España (invierno y verano)
+    - cron: "0 */4 * * *"
   workflow_dispatch:
     inputs:
       modo:
@@ -34,7 +34,7 @@ jobs:
       - name: Instalar dependencias Python
         run: pip install -r requirements.txt
 
-      - name: Ejecutar Short cada 2 horas
+      - name: Ejecutar Short cada 4 horas (6 al día)
         env:
           MODO_VIDEO: "short"
           MODO_MANUAL: ${{ inputs.modo }}
@@ -61,7 +61,7 @@ jobs:
                   dia_utc = datetime.now(ZoneInfo("UTC")).day
                   toca_short = (dia_utc % 2 == 1)
           else:
-              # Cada ejecución del cron cada 2 horas lanza un Short
+              # Cada ejecución del cron cada 4 horas lanza un Short
               toca_short = True
 
           if not toca_short:
