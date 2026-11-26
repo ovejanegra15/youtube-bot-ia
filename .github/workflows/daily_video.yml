@@ -2,18 +2,8 @@ name: Diario YouTube IA
 
 on:
   schedule:
-    # Franjas de Shorts - Horario de invierno en España (UTC+1): 08:00, 11:00, 15:00, 19:00, 22:00
-    - cron: "0 7 * * *"
-    - cron: "0 10 * * *"
-    - cron: "0 14 * * *"
-    - cron: "0 18 * * *"
-    - cron: "0 21 * * *"
-    # Franjas de Shorts - Horario de verano en España (UTC+2): 08:00, 11:00, 15:00, 19:00, 22:00
-    - cron: "0 6 * * *"
-    - cron: "0 9 * * *"
-    - cron: "0 13 * * *"
-    - cron: "0 17 * * *"
-    - cron: "0 20 * * *"
+    # Se ejecuta cada 2 horas en punto (UTC) -> 12 ejecuciones al día en España
+    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       modo:
@@ -44,7 +34,7 @@ jobs:
       - name: Instalar dependencias Python
         run: pip install -r requirements.txt
 
-      - name: Ejecutar Shorts programados (08, 11, 15, 19, 22 h España)
+      - name: Ejecutar Short cada 2 horas
         env:
           MODO_VIDEO: "short"
           MODO_MANUAL: ${{ inputs.modo }}
@@ -71,10 +61,8 @@ jobs:
                   dia_utc = datetime.now(ZoneInfo("UTC")).day
                   toca_short = (dia_utc % 2 == 1)
           else:
-              ahora_es = datetime.now(ZoneInfo("Europe/Madrid"))
-              horas_objetivo = {8, 11, 15, 19, 22}
-              # Ventana de cortesía por posibles retrasos del cron en GitHub Actions
-              toca_short = (ahora_es.hour in horas_objetivo and ahora_es.minute <= 25)
+              # Cada ejecución del cron cada 2 horas lanza un Short
+              toca_short = True
 
           if not toca_short:
               print("Paso de Short omitido en esta ejecución.")
@@ -114,7 +102,7 @@ jobs:
               toca_largo = (
                   ahora_utc.day % 2 == 0
                   and ahora_utc.hour == 10
-                  and ahora_utc.minute <= 25
+                  and ahora_utc.minute <= 35
               )
 
           if not toca_largo:
