@@ -2,8 +2,29 @@ name: Diario YouTube IA
 
 on:
   schedule:
+    # Franjas de Shorts - Horario de invierno en España (UTC+1): 08:00, 11:00, 15:00, 19:00, 22:00
+    - cron: "0 7 * * *"
     - cron: "0 10 * * *"
-  workflow_dispatch: {}
+    - cron: "0 14 * * *"
+    - cron: "0 18 * * *"
+    - cron: "0 21 * * *"
+    # Franjas de Shorts - Horario de verano en España (UTC+2): 08:00, 11:00, 15:00, 19:00, 22:00
+    - cron: "0 6 * * *"
+    - cron: "0 9 * * *"
+    - cron: "0 13 * * *"
+    - cron: "0 17 * * *"
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "Modo manual: auto, short o largo"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - short
+          - largo
 
 jobs:
   build-and-upload:
@@ -23,9 +44,82 @@ jobs:
       - name: Instalar dependencias Python
         run: pip install -r requirements.txt
 
-      - name: Generar y subir vídeo a YouTube
+      - name: Ejecutar Shorts programados (08, 11, 15, 19, 22 h España)
         env:
+          MODO_VIDEO: "short"
+          MODO_MANUAL: ${{ inputs.modo }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-        run: python generar_y_subir.py
+        run: |
+          python - <<'EOF'
+          import os
+          import subprocess
+          import sys
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          evento = os.environ.get("GITHUB_EVENT_NAME", "")
+          modo_manual = os.environ.get("MODO_MANUAL", "auto").strip().lower()
+
+          if evento == "workflow_dispatch":
+              if modo_manual == "short":
+                  toca_short = True
+              elif modo_manual == "largo":
+                  toca_short = False
+              else:
+                  dia_utc = datetime.now(ZoneInfo("UTC")).day
+                  toca_short = (dia_utc % 2 == 1)
+          else:
+              ahora_es = datetime.now(ZoneInfo("Europe/Madrid"))
+              horas_objetivo = {8, 11, 15, 19, 22}
+              # Ventana de cortesía por posibles retrasos del cron en GitHub Actions
+              toca_short = (ahora_es.hour in horas_objetivo and ahora_es.minute <= 25)
+
+          if not toca_short:
+              print("Paso de Short omitido en esta ejecución.")
+              sys.exit(0)
+
+          subprocess.run([sys.executable, "generar_y_subir.py"], check=True)
+          EOF
+
+      - name: Ejecutar vídeo largo en días pares (10:00 UTC)
+        env:
+          MODO_VIDEO: "largo"
+          MODO_MANUAL: ${{ inputs.modo }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          python - <<'EOF'
+          import os
+          import subprocess
+          import sys
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          evento = os.environ.get("GITHUB_EVENT_NAME", "")
+          modo_manual = os.environ.get("MODO_MANUAL", "auto").strip().lower()
+          ahora_utc = datetime.now(ZoneInfo("UTC"))
+
+          if evento == "workflow_dispatch":
+              if modo_manual == "largo":
+                  toca_largo = True
+              elif modo_manual == "short":
+                  toca_largo = False
+              else:
+                  toca_largo = (ahora_utc.day % 2 == 0)
+          else:
+              # Dispara el vídeo largo en días pares en la franja de las 10:00 UTC
+              toca_largo = (
+                  ahora_utc.day % 2 == 0
+                  and ahora_utc.hour == 10
+                  and ahora_utc.minute <= 25
+              )
+
+          if not toca_largo:
+              print("Paso de vídeo largo omitido en esta ejecución.")
+              sys.exit(0)
+
+          subprocess.run([sys.executable, "generar_y_subir.py"], check=True)
+          EOF
