@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import base64
 import json
 import os
+import random
 import re
 import subprocess
 import time
@@ -32,6 +33,30 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     client = genai.Client(api_key=GEMINI_API_KEY)
     num_escenas = 4 if modo == "short" else 8
 
+    categorias = [
+        "historia antigua y civilizaciones",
+        "espacio, planetas y astronomía",
+        "animales y naturaleza sorprendente",
+        "psicología del día a día y hábitos",
+        "inventos, ciencia y tecnología",
+        "geografía y lugares insólitos del mundo",
+        "gastronomía e historia de los alimentos",
+        "cuerpo humano y sentidos",
+        "arquitectura e ingeniería increíble",
+        "océanos y profundidades marinas",
+    ]
+    categoria_elegida = random.choice(categorias)
+
+    ejemplos_visuales = random.choice(
+        [
+            ("'volcano'", "'volcano eruption', 'lava flow', 'night sky'", "'VOLCÁN ACTIVO', 'DATO CURIOSO'"),
+            ("'astronaut'", "'astronaut space', 'saturn rings', 'nebula'", "'EN EL ESPACIO', 'CIENCIA REAL'"),
+            ("'chameleon'", "'chameleon eye', 'coral reef', 'deep forest'", "'NATURALEZA', 'ASÍ FUNCIONA'"),
+            ("'compass'", "'antique compass', 'ancient map', 'lighthouse'", "'HISTORIA REAL', '¿LO SABÍAS?'"),
+            ("'architecture'", "'gothic cathedral', 'suspension bridge', 'skyscrapers'", "'INGENIERÍA', 'EN EL MUNDO'"),
+        ]
+    )
+
     guia_voz = (
         "Escribe cada 'texto_escena' con tono natural, cercano y expresivo para locución en voz alta: "
         "usa frases cortas y claras, incluye signos de apertura y cierre en preguntas ('¿... ?') y "
@@ -42,16 +67,17 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if modo == "short":
         prompt = (
             "Crea un guion dinámico en español para un YouTube Short de aproximadamente 1 minuto "
-            "(entre 130 y 155 palabras en total) sobre un dato curioso o consejo rápido que "
-            "enganche desde los primeros 3 segundos. "
+            f"(entre 130 y 155 palabras en total) sobre un dato curioso o consejo rápido dentro de la "
+            f"temática '{categoria_elegida}', evitando temas repetidos como la miel, el café o los dedos "
+            "arrugados en el agua, y que enganche desde los primeros 3 segundos. "
             f"{guia_voz}"
             f"Divide la historia en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Incluye 'tema_visual' en inglés (1 o 2 palabras muy comunes para buscar fotos del tema general, "
-            "por ejemplo 'honey', 'ocean', 'coffee'). "
+            f"por ejemplo {ejemplos_visuales[0]}). "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 2 palabras clave "
-            "muy visuales y fáciles de fotografiar en inglés ('busqueda_visual', por ejemplo 'honeycomb bees', "
-            "'honey jar', 'ancient pyramids'), una etiqueta corta de 1 o 2 palabras en español "
-            "('etiqueta_escena', por ejemplo 'LA MIEL', 'EN TU COCINA', 'DATO CURIOSO') y una "
+            "muy visuales y fáciles de fotografiar en inglés distintas entre sí ('busqueda_visual', "
+            f"por ejemplo {ejemplos_visuales[1]}), una etiqueta corta de 1 o 2 palabras en español "
+            f"('etiqueta_escena', por ejemplo {ejemplos_visuales[2]}) y una "
             "descripción visual concreta en inglés ('prompt_imagen') que represente exactamente lo que "
             "se cuenta en esa escena. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
@@ -61,14 +87,14 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     else:
         prompt = (
             "Crea un guion detallado en español para un vídeo de YouTube de aproximadamente 5 minutos "
-            "(entre 720 y 820 palabras en total) sobre un tema interesante, educativo o práctico, "
-            "dividido claramente en introducción, desarrollo por puntos y conclusión. "
+            f"(entre 720 y 820 palabras en total) sobre un tema interesante, educativo o práctico dentro de la "
+            f"temática '{categoria_elegida}', dividido claramente en introducción, desarrollo por puntos y conclusión. "
             f"{guia_voz}"
             f"Divide el guion en exactamente {num_escenas} escenas ordenadas cronológicamente. "
             "Incluye 'tema_visual' en inglés (1 o 2 palabras muy comunes para buscar fotos del tema general). "
             "Para cada escena escribe un fragmento de narración ('texto_escena'), 2 palabras clave "
-            "muy visuales y fáciles de fotografiar en inglés ('busqueda_visual'), una etiqueta corta de 1 o 2 "
-            "palabras en español ('etiqueta_escena') y una descripción visual concreta en inglés "
+            "muy visuales y fáciles de fotografiar en inglés distintas entre sí ('busqueda_visual'), una etiqueta "
+            "corta de 1 o 2 palabras en español ('etiqueta_escena') y una descripción visual concreta en inglés "
             "('prompt_imagen') que ilustre exactamente lo que se explica en ese momento. "
             "Responde ÚNICAMENTE con un JSON válido con las claves: "
             "'titulo', 'descripcion', 'tema_visual', 'escenas' (lista de objetos con 'texto_escena', "
@@ -90,7 +116,7 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
                     contents=prompt,
                     config={"response_mime_type": "application/json"},
                 )
-                print(f"Guion generado con el modelo: {modelo_actual}")
+                print(f"Guion generado con el modelo: {modelo_actual} (Categoría: {categoria_elegida})")
                 break
             except Exception as exc:
                 ultimo_error = exc
@@ -247,25 +273,31 @@ def validar_y_guardar_imagen(contenido: bytes, nombre_archivo: str) -> bool:
     return check.returncode == 0
 
 
-def buscar_en_pexels(query: str, idx: int) -> bytes | None:
+def buscar_en_pexels(query: str, idx: int, urls_usadas: set[str]) -> bytes | None:
     if not PEXELS_API_KEY:
         return None
     try:
         r = requests.get(
             "https://api.pexels.com/v1/search",
-            params={"query": query[:60], "per_page": 10, "orientation": "portrait"},
+            params={
+                "query": query[:60],
+                "per_page": 25,
+                "page": random.randint(1, 2),
+                "orientation": "portrait",
+            },
             headers={"Authorization": PEXELS_API_KEY, "User-Agent": "YouTubeBotIA/1.0"},
             timeout=20,
         )
         r.raise_for_status()
         fotos = r.json().get("photos", [])
-        for offset in range(len(fotos)):
-            foto = fotos[(idx + offset) % len(fotos)]
+        random.shuffle(fotos)
+        for foto in fotos:
             src = foto.get("src", {})
             img_url = src.get("large2x") or src.get("large") or src.get("original")
-            if img_url:
+            if img_url and img_url not in urls_usadas:
                 img_r = requests.get(img_url, timeout=25)
                 if img_r.ok and len(img_r.content) >= 8000:
+                    urls_usadas.add(img_url)
                     return img_r.content
         return None
     except Exception as exc:
@@ -273,7 +305,7 @@ def buscar_en_pexels(query: str, idx: int) -> bytes | None:
         return None
 
 
-def buscar_en_pixabay(query: str, idx: int) -> bytes | None:
+def buscar_en_pixabay(query: str, idx: int, urls_usadas: set[str]) -> bytes | None:
     if not PIXABAY_API_KEY:
         return None
     try:
@@ -285,18 +317,20 @@ def buscar_en_pixabay(query: str, idx: int) -> bytes | None:
                 "image_type": "photo",
                 "orientation": "vertical",
                 "safesearch": "true",
-                "per_page": 10,
+                "per_page": 25,
+                "page": random.randint(1, 2),
             },
             timeout=20,
         )
         r.raise_for_status()
         hits = r.json().get("hits", [])
-        for offset in range(len(hits)):
-            hit = hits[(idx + offset) % len(hits)]
+        random.shuffle(hits)
+        for hit in hits:
             img_url = hit.get("largeImageURL") or hit.get("webformatURL")
-            if img_url:
+            if img_url and img_url not in urls_usadas:
                 img_r = requests.get(img_url, timeout=25)
                 if img_r.ok and len(img_r.content) >= 8000:
+                    urls_usadas.add(img_url)
                     return img_r.content
         return None
     except Exception as exc:
@@ -304,30 +338,36 @@ def buscar_en_pixabay(query: str, idx: int) -> bytes | None:
         return None
 
 
-def buscar_en_openverse(query: str, idx: int) -> bytes | None:
+def buscar_en_openverse(query: str, idx: int, urls_usadas: set[str]) -> bytes | None:
     try:
         r = requests.get(
             "https://api.openverse.org/v1/images/",
             params={
                 "q": query[:50],
-                "page_size": 12,
+                "page_size": 20,
+                "page": random.randint(1, 2),
             },
             headers={"User-Agent": "YouTubeBotIA/1.0"},
             timeout=20,
         )
         r.raise_for_status()
         resultados = r.json().get("results", [])
-        for offset in range(len(resultados)):
-            item = resultados[(idx + offset) % len(resultados)]
+        random.shuffle(resultados)
+        for item in resultados:
             img_url = item.get("url")
-            if img_url:
+            if img_url and img_url not in urls_usadas:
                 try:
                     img_r = requests.get(
                         img_url,
                         timeout=20,
                         headers={"User-Agent": "YouTubeBotIA/1.0"},
                     )
-                    if img_r.ok and "image" in img_r.headers.get("Content-Type", "").lower():
+                    if (
+                        img_r.ok
+                        and "image" in img_r.headers.get("Content-Type", "").lower()
+                        and len(img_r.content) >= 8000
+                    ):
+                        urls_usadas.add(img_url)
                         return img_r.content
                 except Exception:
                     continue
@@ -337,12 +377,12 @@ def buscar_en_openverse(query: str, idx: int) -> bytes | None:
         return None
 
 
-def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
+def buscar_en_wikimedia(query: str, idx: int, urls_usadas: set[str]) -> bytes | None:
     try:
         termino = urllib.parse.quote(query[:45])
         url_api = (
             f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
-            f"&gsrsearch=filetype:bitmap+{termino}&gsrnamespace=6&gsrlimit=12"
+            f"&gsrsearch=filetype:bitmap+{termino}&gsrnamespace=6&gsrlimit=20"
             f"&prop=imageinfo&iiprop=url&iiurlwidth=1280&format=json"
         )
         r = requests.get(
@@ -352,12 +392,16 @@ def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
         )
         r.raise_for_status()
         pages = list(r.json().get("query", {}).get("pages", {}).values())
-        for offset in range(len(pages)):
-            pagina = pages[(idx + offset) % len(pages)]
+        random.shuffle(pages)
+        for pagina in pages:
             infos = pagina.get("imageinfo", [])
             if infos:
                 img_url = infos[0].get("thumburl") or infos[0].get("url")
-                if img_url and img_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                if (
+                    img_url
+                    and img_url not in urls_usadas
+                    and img_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+                ):
                     try:
                         img_r = requests.get(
                             img_url,
@@ -365,6 +409,7 @@ def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
                             headers={"User-Agent": "YouTubeBotIA/1.0 (github-actions)"},
                         )
                         if img_r.ok and len(img_r.content) >= 8000:
+                            urls_usadas.add(img_url)
                             return img_r.content
                     except Exception:
                         continue
@@ -374,7 +419,7 @@ def buscar_en_wikimedia(query: str, idx: int) -> bytes | None:
         return None
 
 
-def buscar_foto_en_bancos(query: str, idx: int, nombre: str) -> str | None:
+def buscar_foto_en_bancos(query: str, idx: int, nombre: str, urls_usadas: set[str]) -> str | None:
     fuentes = [
         ("Pexels", buscar_en_pexels),
         ("Pixabay", buscar_en_pixabay),
@@ -382,7 +427,7 @@ def buscar_foto_en_bancos(query: str, idx: int, nombre: str) -> str | None:
         ("Wikimedia Commons", buscar_en_wikimedia),
     ]
     for nombre_fuente, fn_busqueda in fuentes:
-        contenido = fn_busqueda(query, idx)
+        contenido = fn_busqueda(query, idx, urls_usadas)
         if contenido and validar_y_guardar_imagen(contenido, nombre):
             return nombre_fuente
     return None
@@ -423,6 +468,7 @@ def generar_imagen_con_gemini(client: genai.Client, prompt_img: str, idx: int, n
 def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
     client = genai.Client(api_key=GEMINI_API_KEY)
     rutas = []
+    urls_usadas: set[str] = set()
 
     for idx, esc in enumerate(escenas[:num_escenas]):
         prompt_img = esc["prompt_imagen"]
@@ -433,14 +479,14 @@ def generar_imagenes(escenas: list[dict], num_escenas: int) -> list[str]:
         guardada = False
 
         # 1) Buscar foto específica de la escena
-        fuente = buscar_foto_en_bancos(busqueda_vis, idx, nombre)
+        fuente = buscar_foto_en_bancos(busqueda_vis, idx, nombre, urls_usadas)
         if fuente:
             print(f"[OK] Escena {idx} obtenida desde {fuente} ('{busqueda_vis}').")
             guardada = True
 
         # 2) Si no hubo suerte, buscar por tema general del vídeo
         if not guardada and tema_vis.lower() != busqueda_vis.lower():
-            fuente = buscar_foto_en_bancos(tema_vis, idx + 3, nombre)
+            fuente = buscar_foto_en_bancos(tema_vis, idx + 3, nombre, urls_usadas)
             if fuente:
                 print(f"[OK] Escena {idx} obtenida desde {fuente} por tema general ('{tema_vis}').")
                 guardada = True
@@ -484,9 +530,9 @@ def montar_video(rutas_imagenes: list[str]):
             img_path,
             "-vf",
             (
-                f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                f"{filtro_zoom},"
-                f"trim=duration={duracion_escena:.2f},setpts=PTS-STARTPTS"
+                f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,"
+                f"{filtro_zoom},setsar=1,"
+                f"trim=duration={duracion_escena:.6f},setpts=PTS-STARTPTS"
             ),
             "-c:v",
             "libx264",
@@ -520,7 +566,7 @@ def montar_video(rutas_imagenes: list[str]):
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        "128k",
         "-pix_fmt",
         "yuv420p",
         "-shortest",
