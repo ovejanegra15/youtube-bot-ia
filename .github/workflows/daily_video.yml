@@ -118,6 +118,3 @@ jobs:
 
           subprocess.run([sys.executable, "generar_y_subir.py"], check=True)
           EOF
-```[cite: 12, 13]
-
-*(Nota: En verano en España, con `CEST = UTC+2`, las `10:00 UTC` serán las `12:00` en España; si prefieres que siempre salga a una hora fija de España durante todo el año, avísame y lo ajustamos).*
