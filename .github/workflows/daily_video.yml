@@ -2,9 +2,9 @@ name: Diario YouTube IA
 
 on:
   schedule:
-    # Cada 4 horas en punto (UTC)
-    - cron: "0 */4 * * *"
-    # Disparo adicional a las 10:00 UTC (11:00 en España en invierno) para el vídeo largo en días pares
+    # Shorts: 00:00, 04:00, 12:00, 16:00, 20:00 UTC (5 subidas/día)
+    - cron: "0 0,4,12,16,20 * * *"
+    # Vídeo largo: 10:00 UTC (se filtra en Python para días pares)
     - cron: "0 10 * * *"
   workflow_dispatch:
     inputs:
@@ -62,13 +62,10 @@ jobs:
               elif modo_manual == "largo":
                   toca_short = False
               else:
-                  toca_short = (ahora_utc.day % 2 == 1)
-          else:
-              # En días pares reservamos el hueco de las 08:00 UTC para no superar 6 subidas diarias
-              if ahora_utc.day % 2 == 0 and ahora_utc.hour == 8:
-                  toca_short = False
-              else:
                   toca_short = True
+          else:
+              # Evita publicar Short a las 10:00 UTC (reservado para el vídeo largo)
+              toca_short = (ahora_utc.hour != 10)
 
           if not toca_short:
               print("Paso de Short omitido en esta ejecución.")
@@ -105,12 +102,8 @@ jobs:
               else:
                   toca_largo = (ahora_utc.day % 2 == 0)
           else:
-              # Dispara el vídeo largo en días pares en la franja de las 10:00 UTC (11:00 en España en invierno)
-              toca_largo = (
-                  ahora_utc.day % 2 == 0
-                  and ahora_utc.hour == 10
-                  and ahora_utc.minute <= 35
-              )
+              # Días pares a las 10:xx UTC (con margen ante retrasos del runner)
+              toca_largo = (ahora_utc.day % 2 == 0 and ahora_utc.hour == 10)
 
           if not toca_largo:
               print("Paso de vídeo largo omitido en esta ejecución.")
