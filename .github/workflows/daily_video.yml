@@ -118,11 +118,11 @@ jobs:
 
           subprocess.run([sys.executable, "generar_y_subir.py"], check=True)
           EOF
-```[cite: 32]
+```[cite: 35]
 
 ---
 
-### 2. Script (`generar_y_subir.py`)
+### 2. `generar_y_subir.py`
 
 ```python
 from datetime import datetime
@@ -754,4 +754,4 @@ if __name__ == "__main__":
     subir_a_youtube(data["titulo"], data["descripcion"], modo)
 ```[cite: 31]
 
-¿Lo vas a subir a la rama principal del repositorio para probar la siguiente ejecución automática?
+Al guardar `.github/workflows/daily_video.yml` en la rama `main` sin ese texto sobrante, GitHub volverá a reconocer el workflow y a mostrar el botón **Run workflow**[cite: 34, 35]. ¿Te funciona bien ahora o necesitas ajustar algún otro detalle?
