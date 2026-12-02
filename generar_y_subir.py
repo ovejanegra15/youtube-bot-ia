@@ -8,8 +8,6 @@ import subprocess
 import time
 import urllib.parse
 from google import genai
-from google.auth.exceptions import RefreshError
-from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -18,9 +16,6 @@ import requests
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 YOUTUBE_TOKEN_JSON = os.environ["YOUTUBE_TOKEN_JSON"]
-YOUTUBE_CLIENT_ID = os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
-YOUTUBE_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
-YOUTUBE_REFRESH_TOKEN = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 
@@ -32,26 +27,6 @@ def elegir_modo() -> str:
     # Días impares -> Short (~1 min); días pares -> Vídeo (~5 min)
     dia = datetime.now(timezone.utc).day
     return "short" if dia % 2 == 1 else "largo"
-
-
-def obtener_modelos_texto(client: genai.Client) -> list[str]:
-    candidatos = ["gemini-2.5-flash"]
-    try:
-        for m in client.models.list():
-            nombre = (getattr(m, "name", "") or "").replace("models/", "")
-            acciones = getattr(m, "supported_actions", None) or []
-            if (
-                nombre
-                and "generateContent" in acciones
-                and "flash" in nombre
-                and "image" not in nombre
-                and "audio" not in nombre
-                and nombre not in candidatos
-            ):
-                candidatos.append(nombre)
-    except Exception:
-        pass
-    return candidatos
 
 
 def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
@@ -129,7 +104,7 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if instruccion_extra:
         prompt += f" {instruccion_extra}"
 
-    modelos_candidatos = obtener_modelos_texto(client)
+    modelos_candidatos = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.0-flash"]
     resp = None
     ultimo_error = None
 
@@ -601,56 +576,13 @@ def montar_video(rutas_imagenes: list[str]):
     print(f"Vídeo montado. Duración: {duracion_total / 60:.2f} minutos.")
 
 
-def obtener_credenciales_youtube() -> Credentials:
-    try:
-        token_info = json.loads(YOUTUBE_TOKEN_JSON)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            "El secreto YOUTUBE_TOKEN_JSON no contiene un JSON válido."
-        ) from exc
-
-    if not isinstance(token_info, dict):
-        raise RuntimeError("YOUTUBE_TOKEN_JSON debe ser un objeto JSON.")
-
-    token_info.setdefault("token_uri", "https://oauth2.googleapis.com/token")
-
-    if YOUTUBE_CLIENT_ID and not token_info.get("client_id"):
-        token_info["client_id"] = YOUTUBE_CLIENT_ID
-    if YOUTUBE_CLIENT_SECRET and not token_info.get("client_secret"):
-        token_info["client_secret"] = YOUTUBE_CLIENT_SECRET
-    if YOUTUBE_REFRESH_TOKEN and not token_info.get("refresh_token"):
-        token_info["refresh_token"] = YOUTUBE_REFRESH_TOKEN
-
-    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
-    creds = Credentials.from_authorized_user_info(token_info, scopes=scopes)
-
-    if not creds.valid:
-        if creds.refresh_token:
-            try:
-                creds.refresh(Request())
-            except RefreshError as exc:
-                raise RuntimeError(
-                    f"Error al refrescar el token de YouTube ({exc}). "
-                    "El refresh_token probablemente caducó o fue revocado: "
-                    "publica la app en Producción en Google Cloud Console, genera un "
-                    "nuevo token OAuth con access_type='offline' y actualiza "
-                    "YOUTUBE_TOKEN_JSON en GitHub."
-                ) from exc
-        else:
-            raise RuntimeError(
-                "Las credenciales de YouTube no son válidas y no incluyen 'refresh_token'. "
-                "Genera un token nuevo con access_type='offline' y actualiza YOUTUBE_TOKEN_JSON."
-            )
-
-    return creds
-
-
 def subir_a_youtube(titulo: str, descripcion: str, modo: str):
     titulo_final = titulo.strip()
     if modo == "short" and "#shorts" not in titulo_final.lower():
         titulo_final = f"{titulo_final[:86]} #Shorts".strip()
 
-    creds = obtener_credenciales_youtube()
+    token_info = json.loads(YOUTUBE_TOKEN_JSON)
+    creds = Credentials.from_authorized_user_info(token_info)
     youtube = build("youtube", "v3", credentials=creds)
 
     body = {
