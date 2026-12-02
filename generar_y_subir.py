@@ -602,7 +602,18 @@ def montar_video(rutas_imagenes: list[str]):
 
 
 def obtener_credenciales_youtube() -> Credentials:
-    token_info = json.loads(YOUTUBE_TOKEN_JSON)
+    try:
+        token_info = json.loads(YOUTUBE_TOKEN_JSON)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            "El secreto YOUTUBE_TOKEN_JSON no contiene un JSON válido."
+        ) from exc
+
+    if not isinstance(token_info, dict):
+        raise RuntimeError("YOUTUBE_TOKEN_JSON debe ser un objeto JSON.")
+
+    token_info.setdefault("token_uri", "https://oauth2.googleapis.com/token")
+
     if YOUTUBE_CLIENT_ID and not token_info.get("client_id"):
         token_info["client_id"] = YOUTUBE_CLIENT_ID
     if YOUTUBE_CLIENT_SECRET and not token_info.get("client_secret"):
@@ -619,9 +630,11 @@ def obtener_credenciales_youtube() -> Credentials:
                 creds.refresh(Request())
             except RefreshError as exc:
                 raise RuntimeError(
-                    "El refresh_token de YouTube ha caducado o fue revocado (invalid_grant). "
-                    "Genera un nuevo token OAuth con acceso offline, pon tu app en Producción en "
-                    "Google Cloud Console y actualiza el secreto YOUTUBE_TOKEN_JSON en GitHub."
+                    f"Error al refrescar el token de YouTube ({exc}). "
+                    "El refresh_token probablemente caducó o fue revocado: "
+                    "publica la app en Producción en Google Cloud Console, genera un "
+                    "nuevo token OAuth con access_type='offline' y actualiza "
+                    "YOUTUBE_TOKEN_JSON en GitHub."
                 ) from exc
         else:
             raise RuntimeError(
