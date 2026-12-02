@@ -8,6 +8,8 @@ import subprocess
 import time
 import urllib.parse
 from google import genai
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -16,6 +18,9 @@ import requests
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 YOUTUBE_TOKEN_JSON = os.environ["YOUTUBE_TOKEN_JSON"]
+YOUTUBE_CLIENT_ID = os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
+YOUTUBE_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
+YOUTUBE_REFRESH_TOKEN = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 
@@ -596,13 +601,43 @@ def montar_video(rutas_imagenes: list[str]):
     print(f"Vídeo montado. Duración: {duracion_total / 60:.2f} minutos.")
 
 
+def obtener_credenciales_youtube() -> Credentials:
+    token_info = json.loads(YOUTUBE_TOKEN_JSON)
+    if YOUTUBE_CLIENT_ID and not token_info.get("client_id"):
+        token_info["client_id"] = YOUTUBE_CLIENT_ID
+    if YOUTUBE_CLIENT_SECRET and not token_info.get("client_secret"):
+        token_info["client_secret"] = YOUTUBE_CLIENT_SECRET
+    if YOUTUBE_REFRESH_TOKEN and not token_info.get("refresh_token"):
+        token_info["refresh_token"] = YOUTUBE_REFRESH_TOKEN
+
+    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
+    creds = Credentials.from_authorized_user_info(token_info, scopes=scopes)
+
+    if not creds.valid:
+        if creds.refresh_token:
+            try:
+                creds.refresh(Request())
+            except RefreshError as exc:
+                raise RuntimeError(
+                    "El refresh_token de YouTube ha caducado o fue revocado (invalid_grant). "
+                    "Genera un nuevo token OAuth con acceso offline, pon tu app en Producción en "
+                    "Google Cloud Console y actualiza el secreto YOUTUBE_TOKEN_JSON en GitHub."
+                ) from exc
+        else:
+            raise RuntimeError(
+                "Las credenciales de YouTube no son válidas y no incluyen 'refresh_token'. "
+                "Genera un token nuevo con access_type='offline' y actualiza YOUTUBE_TOKEN_JSON."
+            )
+
+    return creds
+
+
 def subir_a_youtube(titulo: str, descripcion: str, modo: str):
     titulo_final = titulo.strip()
     if modo == "short" and "#shorts" not in titulo_final.lower():
         titulo_final = f"{titulo_final[:86]} #Shorts".strip()
 
-    token_info = json.loads(YOUTUBE_TOKEN_JSON)
-    creds = Credentials.from_authorized_user_info(token_info)
+    creds = obtener_credenciales_youtube()
     youtube = build("youtube", "v3", credentials=creds)
 
     body = {
