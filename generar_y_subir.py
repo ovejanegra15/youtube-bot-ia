@@ -54,6 +54,15 @@ def obtener_modelos_texto(client: genai.Client) -> list[str]:
     return candidatos
 
 
+def _a_texto_limpio(valor) -> str:
+    if isinstance(valor, list):
+        partes = [str(item).strip() for item in valor if str(item).strip()]
+        return " ".join(partes).strip()
+    if valor is None:
+        return ""
+    return str(valor).strip()
+
+
 def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     client = genai.Client(api_key=GEMINI_API_KEY)
     num_escenas = 4 if modo == "short" else 8
@@ -161,14 +170,14 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if not isinstance(escenas, list) or len(escenas) < num_escenas:
         raise ValueError("Gemini no devolvió suficientes escenas en 'escenas'.")
 
-    tema_visual = str(data.get("tema_visual", "")).strip()
+    tema_visual = _a_texto_limpio(data.get("tema_visual", ""))
     escenas_limpias = []
     narracion_completa = []
     for idx, esc in enumerate(escenas[:num_escenas]):
-        texto_esc = str(esc.get("texto_escena", "")).strip()
-        prompt_img = str(esc.get("prompt_imagen", "")).strip()
-        busqueda_vis = str(esc.get("busqueda_visual", "")).strip() or tema_visual or prompt_img
-        etiqueta_esc = str(esc.get("etiqueta_escena", "")).strip() or f"ESCENA {idx + 1}"
+        texto_esc = _a_texto_limpio(esc.get("texto_escena", ""))
+        prompt_img = _a_texto_limpio(esc.get("prompt_imagen", ""))
+        busqueda_vis = _a_texto_limpio(esc.get("busqueda_visual", "")) or tema_visual or prompt_img
+        etiqueta_esc = _a_texto_limpio(esc.get("etiqueta_escena", "")) or f"ESCENA {idx + 1}"
         if not texto_esc or not prompt_img:
             raise ValueError("Una de las escenas no tiene 'texto_escena' o 'prompt_imagen'.")
         narracion_completa.append(texto_esc)
