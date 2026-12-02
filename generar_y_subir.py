@@ -29,6 +29,26 @@ def elegir_modo() -> str:
     return "short" if dia % 2 == 1 else "largo"
 
 
+def obtener_modelos_texto(client: genai.Client) -> list[str]:
+    candidatos = ["gemini-2.5-flash"]
+    try:
+        for m in client.models.list():
+            nombre = (getattr(m, "name", "") or "").replace("models/", "")
+            acciones = getattr(m, "supported_actions", None) or []
+            if (
+                nombre
+                and "generateContent" in acciones
+                and "flash" in nombre
+                and "image" not in nombre
+                and "audio" not in nombre
+                and nombre not in candidatos
+            ):
+                candidatos.append(nombre)
+    except Exception:
+        pass
+    return candidatos
+
+
 def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     client = genai.Client(api_key=GEMINI_API_KEY)
     num_escenas = 4 if modo == "short" else 8
@@ -104,7 +124,7 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if instruccion_extra:
         prompt += f" {instruccion_extra}"
 
-    modelos_candidatos = ["gemini-3.8-flash", "gemini-3.8-flash-lite"]
+    modelos_candidatos = obtener_modelos_texto(client)
     resp = None
     ultimo_error = None
 
