@@ -191,6 +191,8 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
             }
         )
 
+    data["titulo"] = _a_texto_limpio(data.get("titulo", "")) or "Dato curioso"
+    data["descripcion"] = _a_texto_limpio(data.get("descripcion", ""))
     data["narracion"] = " ".join(narracion_completa)
     data["escenas"] = escenas_limpias
     data["prompts_imagen"] = [e["prompt_imagen"] for e in escenas_limpias]
