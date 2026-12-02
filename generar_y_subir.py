@@ -104,7 +104,7 @@ def generar_guion_y_prompts(modo: str, instruccion_extra: str = ""):
     if instruccion_extra:
         prompt += f" {instruccion_extra}"
 
-    modelos_candidatos = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    modelos_candidatos = ["gemini-3.8-flash", "gemini-3.8-flash-lite"]
     resp = None
     ultimo_error = None
 
