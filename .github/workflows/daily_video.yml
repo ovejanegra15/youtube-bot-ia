@@ -3,7 +3,7 @@ name: Diario YouTube IA
 on:
   schedule:
     # Shorts: 00:00, 04:00, 17:00, 19:00, 20:00 UTC (5 subidas/día)
-    - cron: "0 0,4,17,19,20 * * *"
+    - cron: "0 0,4,12,16,20 * * *"
     # Vídeo largo: 10:00 UTC (se filtra en Python para días pares)
     - cron: "0 10 * * *"
   workflow_dispatch:
